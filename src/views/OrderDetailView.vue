@@ -631,6 +631,11 @@ onUnmounted(() => {
                     </svg>
                   </button>
                 </div>
+
+                <div v-if="shipping.order_note" class="bg-amber-50 border border-black p-2 rounded-[2px] text-xs space-y-0.5">
+                  <span class="font-outfit font-black text-[10px] uppercase text-amber-900 block">Catatan Pengiriman:</span>
+                  <span class="font-sans text-xs text-neutral-800">{{ shipping.order_note }}</span>
+                </div>
               </div>
             </div>
 

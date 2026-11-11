@@ -61,6 +61,8 @@ function mapAdminOrderRow(raw = {}) {
     customerName:
       raw.customer?.name || raw.customer_name || raw.user?.name || raw.recipient_name || '—',
     customerEmail: raw.customer?.email || raw.customer_email || raw.user?.email || '',
+    courier: raw.courier || raw.shipping?.courier || '',
+    courierService: raw.courier_service || raw.shipping?.courier_service || '',
     total: Number(raw.total_amount ?? raw.total ?? raw.gross_amount) || 0,
     totalQuantity:
       Number(

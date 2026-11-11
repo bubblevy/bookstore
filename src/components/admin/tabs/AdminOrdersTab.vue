@@ -212,10 +212,29 @@ async function openAdminOrder(order) {
 
 const showDispatchConfirm = ref(false)
 const orderToDispatch = ref(null)
+const dispatchNote = ref('')
 
-function confirmDispatch(order) {
-  orderToDispatch.value = order
+async function confirmDispatch(order) {
+  orderToDispatch.value = { ...order }
+  dispatchNote.value = ''
   showDispatchConfirm.value = true
+
+  // If courier is not yet set in order row, silently fetch from detail
+  if ((!order.courier || !order.courierService) && (order.invoice || order.id)) {
+    try {
+      const res = await api.adminOrder(order.invoice || order.id)
+      if (
+        res?.data?.shipping &&
+        orderToDispatch.value &&
+        (orderToDispatch.value.invoice === order.invoice || orderToDispatch.value.id === order.id)
+      ) {
+        orderToDispatch.value.courier = res.data.shipping.courier
+        orderToDispatch.value.courierService = res.data.shipping.courier_service
+      }
+    } catch {
+      // ignore
+    }
+  }
 }
 
 async function executeDispatch() {
@@ -226,14 +245,19 @@ async function executeDispatch() {
   if (isBusy(key)) return
   setBusy(key, true)
   try {
-    await api.fulfillOrder(invoice, 'Diproses dari dashboard admin')
+    const note = dispatchNote.value.trim()
+    await api.fulfillOrder(invoice, note)
     emit('refresh')
     if (adminOrderDetail.value && (adminOrderDetail.value.invoice_number === invoice || adminOrderDetail.value.id === invoice)) {
       adminOrderDetail.value.status = 'processing'
+      if (adminOrderDetail.value.shipping) {
+        adminOrderDetail.value.shipping.order_note = note || null
+      }
     }
     showToast(`Pesanan #${invoice} berhasil diproses untuk pengiriman.`, { type: 'success' })
     showDispatchConfirm.value = false
     orderToDispatch.value = null
+    dispatchNote.value = ''
   } catch (error) {
     const message = String(error?.message || '')
     showToast(
@@ -249,9 +273,11 @@ async function executeDispatch() {
 
 const showReturnConfirm = ref(false)
 const orderToReturn = ref(null)
+const returnReason = ref('')
 
 function confirmReturn(order) {
   orderToReturn.value = order
+  returnReason.value = ''
   showReturnConfirm.value = true
 }
 
@@ -263,7 +289,8 @@ async function executeReturn() {
   if (isBusy(key)) return
   setBusy(key, true)
   try {
-    await api.returnOrder(invoice, 'Retur dari dashboard admin')
+    const reason = returnReason.value.trim() || 'Retur pesanan oleh admin'
+    await api.returnOrder(invoice, reason)
     emit('refresh')
     if (adminOrderDetail.value && (adminOrderDetail.value.invoice_number === invoice || adminOrderDetail.value.id === invoice)) {
       adminOrderDetail.value.status = 'returned'
@@ -271,6 +298,7 @@ async function executeReturn() {
     showToast(`Pesanan #${invoice} berhasil diretur.`, { type: 'success' })
     showReturnConfirm.value = false
     orderToReturn.value = null
+    returnReason.value = ''
   } catch (error) {
     const message = String(error?.message || '')
     showToast(
@@ -545,32 +573,88 @@ useOrderStatusSSE({
           </div>
         </div>
 
+    <!-- Confirm Dispatch Modal -->
     <div
       v-if="showDispatchConfirm && orderToDispatch"
       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
       @click.self="showDispatchConfirm = false"
     >
       <div
-        class="bg-white border-2 sm:border-3 border-black max-w-sm w-full rounded-[2px] shadow-neo-sm overflow-hidden animate-hero-entrance p-5 space-y-4 text-center"
+        class="bg-white border-2 sm:border-3 border-black max-w-lg w-full rounded-[2px] shadow-neo-sm overflow-hidden animate-hero-entrance flex flex-col"
       >
-        <div class="w-12 h-12 bg-neo-yellow border-2 border-black rounded-[2px] mx-auto flex items-center justify-center shadow-neo-xs">
-          <svg class="w-6 h-6 text-black" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 18.75a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 0 1-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 0 0-3.213-9.193 2.056 2.056 0 0 0-1.58-.86H14.25M16.5 18.75h-2.25m0-11.25V3.75a1.125 1.125 0 0 0-1.125-1.125H5.625A1.125 1.125 0 0 0 4.5 3.75v10.5" />
-          </svg>
-        </div>
-
-        <div>
-          <h3 class="font-outfit font-black text-base text-black">Proses Pengiriman?</h3>
-          <p class="font-sans text-xs text-muted-foreground mt-1">
-            Pesanan <span class="font-outfit font-black text-black">#{{ orderToDispatch.invoice || orderToDispatch.id }}</span>
-            milik <span class="font-semibold text-black">{{ orderToDispatch.customerName || 'Pelanggan' }}</span> akan diproses dan diteruskan ke kurir pengiriman.
-          </p>
-        </div>
-
-        <div class="flex items-center justify-center gap-2 pt-1">
+        <!-- Modal Header -->
+        <div class="bg-neo-yellow border-b-2 sm:border-b-3 border-black p-3.5 sm:p-4 flex items-center justify-between gap-3 shrink-0">
+          <div class="min-w-0 flex-1">
+            <h3 class="font-outfit font-black text-sm sm:text-base text-black uppercase tracking-wide">
+              Proses Pengiriman
+            </h3>
+            <p class="font-sans text-[11px] text-black/70 truncate mt-0.5">
+              Invoice: #{{ orderToDispatch.invoice || orderToDispatch.id }}
+            </p>
+          </div>
           <button
             type="button"
-            class="neubrutal-btn bg-white border-2 border-black px-4 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-gray-100 cursor-pointer"
+            class="w-8 h-8 shrink-0 aspect-square rounded-[2px] bg-white border-2 border-black flex items-center justify-center font-outfit font-black text-sm hover:bg-black hover:text-white transition-colors cursor-pointer"
+            aria-label="Tutup modal"
+            @click="showDispatchConfirm = false"
+          >
+            ✕
+          </button>
+        </div>
+
+        <!-- Modal Body -->
+        <div class="p-4 sm:p-5 space-y-4">
+          <!-- Order Summary Card -->
+          <div class="bg-neutral-50 border-2 border-black p-3 rounded-[2px] text-xs space-y-2">
+            <div class="flex items-center justify-between gap-2 border-b border-black/10 pb-2">
+              <span class="text-neutral-500 font-medium">Penerima / Pelanggan:</span>
+              <span class="font-outfit font-black text-black text-right truncate">
+                {{ orderToDispatch.customerName || 'Pelanggan' }}
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-neutral-500 font-medium">Layanan Pengiriman:</span>
+              <span class="font-outfit font-black text-black text-right uppercase">
+                {{ shippingLabel(orderToDispatch.courier, orderToDispatch.courierService) || orderToDispatch.courier || 'Kurir Ekspedisi' }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Description Text -->
+          <p class="font-sans text-xs text-neutral-600 leading-relaxed">
+            Pesanan akan diteruskan ke sistem logistik kurir untuk penjemputan paket (pickup) dan penerbitan nomor resi resmi.
+          </p>
+
+          <!-- Note Field -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label for="dispatch-note" class="font-outfit font-black text-xs text-black uppercase tracking-wider">
+                Catatan Pengiriman / Resi
+              </label>
+              <span class="px-1.5 py-0.5 bg-neutral-100 border border-black/40 rounded-[2px] font-outfit font-bold text-[10px] text-neutral-600 uppercase">
+                Opsional
+              </span>
+            </div>
+            <textarea
+              id="dispatch-note"
+              v-model="dispatchNote"
+              rows="3"
+              maxlength="200"
+              placeholder="Contoh: Fragile / Jangan dibanting, titipkan di pos sekuriti, hubungi sebelum antar..."
+              class="w-full bg-background border-2 border-black p-2.5 font-sans text-xs outline-none focus:border-black shadow-neo-sm rounded-[2px]"
+            ></textarea>
+            <div class="flex items-center justify-between text-[11px] text-neutral-500">
+              <span>Catatan ini otomatis dicetak pada label resi paket.</span>
+              <span class="font-mono text-[10px] text-neutral-400">{{ dispatchNote.length }}/200</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal Footer -->
+        <div class="bg-neutral-50 border-t-2 sm:border-t-3 border-black p-3.5 sm:p-4 flex items-center justify-end gap-2.5 shrink-0">
+          <button
+            type="button"
+            class="neubrutal-btn bg-white border-2 border-black px-4 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-neutral-100 cursor-pointer"
             @click="showDispatchConfirm = false"
           >
             Batal
@@ -578,42 +662,103 @@ useOrderStatusSSE({
           <button
             type="button"
             :disabled="isBusy(`dispatch-${orderToDispatch.invoice || orderToDispatch.id}`)"
-            class="neubrutal-btn bg-neo-yellow text-black border-2 border-black px-4 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-yellow-300 disabled:opacity-60 cursor-pointer"
+            class="neubrutal-btn bg-neo-yellow text-black border-2 border-black px-5 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-yellow-300 disabled:opacity-60 cursor-pointer flex items-center gap-1.5"
             @click="executeDispatch"
           >
-            {{ isBusy(`dispatch-${orderToDispatch.invoice || orderToDispatch.id}`) ? 'Memproses...' : 'Ya, Proses Pengiriman' }}
+            <svg
+              v-if="isBusy(`dispatch-${orderToDispatch.invoice || orderToDispatch.id}`)"
+              class="w-3.5 h-3.5 animate-spin"
+              viewBox="0 0 24 24"
+              fill="none"
+            >
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+            </svg>
+            <span>{{ isBusy(`dispatch-${orderToDispatch.invoice || orderToDispatch.id}`) ? 'Memproses...' : 'Ya, Proses Pengiriman' }}</span>
           </button>
         </div>
       </div>
     </div>
 
-        <div
-
+    <!-- Confirm Return Modal -->
+    <div
       v-if="showReturnConfirm && orderToReturn"
       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
       @click.self="showReturnConfirm = false"
     >
       <div
-        class="bg-white border-2 sm:border-3 border-black max-w-sm w-full rounded-[2px] shadow-neo-sm overflow-hidden animate-hero-entrance p-5 space-y-4 text-center"
+        class="bg-white border-2 sm:border-3 border-black max-w-lg w-full rounded-[2px] shadow-neo-sm overflow-hidden animate-hero-entrance flex flex-col"
       >
-        <div class="w-12 h-12 bg-red-100 border-2 border-black rounded-[2px] mx-auto flex items-center justify-center shadow-neo-xs">
-          <svg class="w-6 h-6 text-red-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3" />
-          </svg>
-        </div>
-
-        <div>
-          <h3 class="font-outfit font-black text-base text-black">Konfirmasi Retur Pesanan?</h3>
-          <p class="font-sans text-xs text-muted-foreground mt-1">
-            Pesanan <span class="font-outfit font-black text-black">#{{ orderToReturn.invoice || orderToReturn.id }}</span>
-            milik <span class="font-semibold text-black">{{ orderToReturn.customerName || 'Pelanggan' }}</span> akan ditandai sebagai diretur dan status pesanan akan diperbarui.
-          </p>
-        </div>
-
-        <div class="flex items-center justify-center gap-2 pt-1">
+        <!-- Modal Header -->
+        <div class="bg-red-400 border-b-2 sm:border-b-3 border-black p-3.5 sm:p-4 flex items-center justify-between gap-3 shrink-0">
+          <div class="min-w-0 flex-1">
+            <h3 class="font-outfit font-black text-sm sm:text-base text-black uppercase tracking-wide">
+              Konfirmasi Retur Pesanan
+            </h3>
+            <p class="font-sans text-[11px] text-black/70 truncate mt-0.5">
+              Invoice: #{{ orderToReturn.invoice || orderToReturn.id }}
+            </p>
+          </div>
           <button
             type="button"
-            class="neubrutal-btn bg-white border-2 border-black px-4 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-gray-100 cursor-pointer"
+            class="w-8 h-8 shrink-0 aspect-square rounded-[2px] bg-white border-2 border-black flex items-center justify-center font-outfit font-black text-sm hover:bg-black hover:text-white transition-colors cursor-pointer"
+            aria-label="Tutup modal"
+            @click="showReturnConfirm = false"
+          >
+            ✕
+          </button>
+        </div>
+
+        <!-- Modal Body -->
+        <div class="p-4 sm:p-5 space-y-4">
+          <div class="bg-neutral-50 border-2 border-black p-3 rounded-[2px] text-xs space-y-2">
+            <div class="flex items-center justify-between gap-2 border-b border-black/10 pb-2">
+              <span class="text-neutral-500 font-medium">Pelanggan:</span>
+              <span class="font-outfit font-black text-black text-right truncate">
+                {{ orderToReturn.customerName || 'Pelanggan' }}
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-neutral-500 font-medium">Tindakan:</span>
+              <span class="font-mono font-bold text-red-700 text-right">
+                Tandai sebagai retur & pulihkan stok
+              </span>
+            </div>
+          </div>
+
+          <p class="font-sans text-xs text-neutral-600 leading-relaxed">
+            Pesanan ini akan ditandai sebagai retur. Stok buku terkait akan otomatis dikembalikan ke sistem.
+          </p>
+
+          <!-- Return Reason Field -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label for="return-reason" class="font-outfit font-black text-xs text-black uppercase tracking-wider">
+                Alasan Retur
+              </label>
+              <span class="px-1.5 py-0.5 bg-neutral-100 border border-black/40 rounded-[2px] font-outfit font-bold text-[10px] text-neutral-600 uppercase">
+                Opsional
+              </span>
+            </div>
+            <input
+              id="return-reason"
+              v-model="returnReason"
+              type="text"
+              maxlength="200"
+              placeholder="Contoh: Paket rusak saat pengiriman, penerima menolak, alamat salah..."
+              class="w-full bg-background border-2 border-black p-2.5 font-sans text-xs outline-none focus:border-black shadow-neo-sm rounded-[2px]"
+            />
+            <div class="text-right font-mono text-[10px] text-neutral-400">
+              {{ returnReason.length }}/200
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal Footer -->
+        <div class="bg-neutral-50 border-t-2 sm:border-t-3 border-black p-3.5 sm:p-4 flex items-center justify-end gap-2.5 shrink-0">
+          <button
+            type="button"
+            class="neubrutal-btn bg-white border-2 border-black px-4 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-neutral-100 cursor-pointer"
             @click="showReturnConfirm = false"
           >
             Batal
@@ -621,31 +766,41 @@ useOrderStatusSSE({
           <button
             type="button"
             :disabled="isBusy(`return-${orderToReturn.invoice || orderToReturn.id}`)"
-            class="neubrutal-btn bg-red-500 text-white border-2 border-black px-4 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-red-600 disabled:opacity-60 cursor-pointer"
+            class="neubrutal-btn bg-red-500 text-white border-2 border-black px-5 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-red-600 disabled:opacity-60 cursor-pointer flex items-center gap-1.5"
             @click="executeReturn"
           >
-            {{ isBusy(`return-${orderToReturn.invoice || orderToReturn.id}`) ? 'Memproses...' : 'Ya, Retur Pesanan' }}
+            <svg
+              v-if="isBusy(`return-${orderToReturn.invoice || orderToReturn.id}`)"
+              class="w-3.5 h-3.5 animate-spin"
+              viewBox="0 0 24 24"
+              fill="none"
+            >
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+            </svg>
+            <span>{{ isBusy(`return-${orderToReturn.invoice || orderToReturn.id}`) ? 'Memproses...' : 'Ya, Retur Pesanan' }}</span>
           </button>
         </div>
       </div>
     </div>
 
+    <!-- Order Detail Modal -->
     <div
-
       v-if="showAdminOrderModal"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs"
       @click.self="showAdminOrderModal = false"
     >
       <div
-        class="bg-white border-2 sm:border-3 border-black max-w-2xl w-full rounded-[2px] shadow-neo-sm overflow-hidden max-h-[90vh] flex flex-col"
+        class="bg-white border-2 sm:border-3 border-black max-w-3xl w-full rounded-[2px] shadow-neo-sm overflow-hidden max-h-[90vh] flex flex-col animate-hero-entrance"
       >
+        <!-- Modal Header -->
         <div class="bg-neo-yellow border-b-2 sm:border-b-3 border-black p-3.5 sm:p-4 flex items-center justify-between gap-3 shrink-0">
           <div class="min-w-0 flex-1">
             <h3 class="font-outfit font-black text-sm sm:text-base text-black uppercase tracking-wide">
-              DETAIL PESANAN
+              Detail Pesanan
             </h3>
-            <p class="font-sans text-[11px] text-black/70 mt-0.5">
-              Rincian item buku, informasi pelanggan, alamat pengiriman, dan status pembayaran.
+            <p class="font-sans text-[11px] text-black/70 truncate mt-0.5">
+              {{ adminOrderDetail ? `#${adminOrderDetail.invoice_number}` : 'Memuat data pesanan...' }}
             </p>
           </div>
           <button
@@ -658,7 +813,8 @@ useOrderStatusSSE({
           </button>
         </div>
 
-        <div class="p-5 overflow-y-auto space-y-4">
+        <!-- Modal Body -->
+        <div class="p-4 sm:p-5 overflow-y-auto space-y-4">
           <div
             v-if="adminOrderDetailLoading"
             class="py-16 flex flex-col items-center justify-center gap-3 text-center"
@@ -675,267 +831,277 @@ useOrderStatusSSE({
           </div>
 
           <template v-else-if="adminOrderDetail">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5">
-                <span class="font-outfit font-black text-lg">#{{ adminOrderDetail.invoice_number }}</span>
-                <button
-                  type="button"
-                  class="p-1 hover:bg-neutral-100 rounded transition-colors cursor-pointer inline-flex items-center justify-center"
-                  :title="copiedKey === 'invoice' ? 'Nomor Invoice Disalin' : 'Salin Nomor Invoice'"
-                  @click="copyValue(adminOrderDetail.invoice_number, 'invoice')"
-                >
-                  <svg v-if="copiedKey === 'invoice'" class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  <svg v-else class="w-4 h-4 text-neutral-600 hover:text-black" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <rect width="13" height="13" x="9" y="9" rx="2" ry="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                </button>
-              </div>
-              <StatusBadge :status="adminOrderDetail.status" size="xs" />
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div class="bg-background border-2 border-black p-3">
-                <p class="font-outfit font-black text-[10px] uppercase text-muted-foreground mb-1">
-                  Akun Pembeli
-                </p>
-                <p class="font-outfit font-black text-sm">
-                  {{ adminOrderDetail.customer?.name || '—' }}
-                </p>
-                <p class="font-sans text-xs text-muted-foreground break-all">
-                  {{ maskEmail(adminOrderDetail.customer?.email) }}
-                </p>
-                <p class="font-sans text-xs text-muted-foreground">
-                  {{ adminOrderDetail.customer?.phone || '' }}
-                </p>
-              </div>
-
-              <div class="bg-background border-2 border-black p-3">
-                <p class="font-outfit font-black text-[10px] uppercase text-muted-foreground mb-1">
-                  Penerima
-                </p>
-                <p class="font-outfit font-black text-sm">
-                  {{ adminOrderDetail.recipient?.name || '—' }}
-                </p>
-                <p class="font-sans text-xs">{{ adminOrderDetail.recipient?.phone || '' }}</p>
-                <p class="font-sans text-xs text-muted-foreground mt-1">
-                  {{ adminOrderDetail.recipient?.address }}, {{ adminOrderDetail.recipient?.city }}
-                  {{ adminOrderDetail.recipient?.postal_code }}
-                </p>
-              </div>
-            </div>
-
-            <div class="border-2 border-black p-3 font-sans text-xs space-y-1">
-              <p class="font-outfit font-black text-[10px] uppercase text-muted-foreground">
-                Pengiriman
-              </p>
-              <p>
-                <span class="text-muted-foreground">Kurir:</span>
-                {{
-                  shippingLabel(
-                    adminOrderDetail.shipping?.courier,
-                    adminOrderDetail.shipping?.courier_service,
-                  ) || '-'
-                }}
-              </p>
-              <p class="flex items-center gap-1.5">
-                <span class="text-muted-foreground">Resi:</span>
-                <span class="font-mono">
-                  {{ adminOrderDetail.shipping?.tracking_number || 'Belum diterbitkan' }}
-                </span>
-                <button
-                  v-if="adminOrderDetail.shipping?.tracking_number"
-                  type="button"
-                  class="p-0.5 hover:bg-neutral-100 rounded transition-colors cursor-pointer inline-flex items-center justify-center"
-                  :title="copiedKey === 'resi' ? 'Resi Disalin' : 'Salin Resi'"
-                  @click="copyValue(adminOrderDetail.shipping?.tracking_number, 'resi')"
-                >
-                  <svg v-if="copiedKey === 'resi'" class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  <svg v-else class="w-3.5 h-3.5 text-neutral-600 hover:text-black" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <rect width="13" height="13" x="9" y="9" rx="2" ry="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                </button>
-              </p>
-              <p>
-                <span class="text-muted-foreground">Status kurir:</span>
-                {{ adminOrderDetail.shipping?.status || '—' }}
-              </p>
-            </div>
-
-            <div class="border-2 border-black p-3 font-sans text-xs space-y-1">
-              <p class="font-outfit font-black text-[10px] uppercase text-muted-foreground">
-                Pembayaran
-              </p>
-              <p>
-                <span class="text-muted-foreground">Metode:</span>
-                {{
-                  adminOrderDetail.payment?.payment_method_name ||
-                  adminOrderDetail.payment?.payment_method ||
-                  '—'
-                }}
-              </p>
-              <p>
-                <span class="text-muted-foreground">Status:</span>
-                {{ adminOrderDetail.payment?.status || '—' }}
-              </p>
-              <p v-if="adminOrderDetail.payment?.va_number || adminOrderDetail.payment?.vaNumber" class="flex items-center gap-1.5">
-                <span class="text-muted-foreground">No. VA:</span>
-                <span class="font-mono">{{ adminOrderDetail.payment.va_number || adminOrderDetail.payment.vaNumber }}</span>
-                <button
-                  type="button"
-                  class="p-0.5 hover:bg-neutral-100 rounded transition-colors cursor-pointer inline-flex items-center justify-center"
-                  :title="copiedKey === 'va' ? 'Nomor VA Disalin' : 'Salin Nomor VA'"
-                  @click="copyValue(adminOrderDetail.payment.va_number || adminOrderDetail.payment.vaNumber, 'va')"
-                >
-                  <svg v-if="copiedKey === 'va'" class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  <svg v-else class="w-3.5 h-3.5 text-neutral-600 hover:text-black" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <rect width="13" height="13" x="9" y="9" rx="2" ry="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                </button>
-              </p>
-              <p v-if="adminOrderDetail.payment?.biller_code || adminOrderDetail.payment?.billerCode" class="flex items-center gap-1.5">
-                <span class="text-muted-foreground">Biller Code:</span>
-                <span class="font-mono">{{ adminOrderDetail.payment.biller_code || adminOrderDetail.payment.billerCode }}</span>
-                <button
-                  type="button"
-                  class="p-0.5 hover:bg-neutral-100 rounded transition-colors cursor-pointer inline-flex items-center justify-center"
-                  :title="copiedKey === 'billerCode' ? 'Biller Code Disalin' : 'Salin Biller Code'"
-                  @click="copyValue(adminOrderDetail.payment.biller_code || adminOrderDetail.payment.billerCode, 'billerCode')"
-                >
-                  <svg v-if="copiedKey === 'billerCode'" class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  <svg v-else class="w-3.5 h-3.5 text-neutral-600 hover:text-black" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <rect width="13" height="13" x="9" y="9" rx="2" ry="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                </button>
-              </p>
-              <p v-if="adminOrderDetail.payment?.bill_key || adminOrderDetail.payment?.billKey" class="flex items-center gap-1.5">
-                <span class="text-muted-foreground">Bill Key:</span>
-                <span class="font-mono">{{ adminOrderDetail.payment.bill_key || adminOrderDetail.payment.billKey }}</span>
-                <button
-                  type="button"
-                  class="p-0.5 hover:bg-neutral-100 rounded transition-colors cursor-pointer inline-flex items-center justify-center"
-                  :title="copiedKey === 'billKey' ? 'Bill Key Disalin' : 'Salin Bill Key'"
-                  @click="copyValue(adminOrderDetail.payment.bill_key || adminOrderDetail.payment.billKey, 'billKey')"
-                >
-                  <svg v-if="copiedKey === 'billKey'" class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  <svg v-else class="w-3.5 h-3.5 text-neutral-600 hover:text-black" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <rect width="13" height="13" x="9" y="9" rx="2" ry="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                </button>
-              </p>
-              <p v-if="adminOrderDetail.payment?.payment_code || adminOrderDetail.payment?.paymentCode" class="flex items-center gap-1.5">
-                <span class="text-muted-foreground">Kode Pembayaran:</span>
-                <span class="font-mono">{{ adminOrderDetail.payment.payment_code || adminOrderDetail.payment.paymentCode }}</span>
-                <button
-                  type="button"
-                  class="p-0.5 hover:bg-neutral-100 rounded transition-colors cursor-pointer inline-flex items-center justify-center"
-                  :title="copiedKey === 'paymentCode' ? 'Kode Pembayaran Disalin' : 'Salin Kode Pembayaran'"
-                  @click="copyValue(adminOrderDetail.payment.payment_code || adminOrderDetail.payment.paymentCode, 'paymentCode')"
-                >
-                  <svg v-if="copiedKey === 'paymentCode'" class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  <svg v-else class="w-3.5 h-3.5 text-neutral-600 hover:text-black" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <rect width="13" height="13" x="9" y="9" rx="2" ry="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                </button>
-              </p>
-              <p v-if="adminOrderDetail.paid_at">
-                <span class="text-muted-foreground">Dibayar:</span>
-                {{ formatDateTime(adminOrderDetail.paid_at) }}
-              </p>
-              <p v-else-if="adminOrderDetail.payment_deadline">
-                <span class="text-muted-foreground">Batas bayar:</span>
-                {{ formatDateTime(adminOrderDetail.payment_deadline) }}
-              </p>
-            </div>
-
-            <div class="overflow-x-auto table-scrollbar">
-              <table class="w-full min-w-[420px] text-xs font-sans border-collapse">
-                <thead>
-                  <tr class="bg-black text-white font-outfit font-black text-left">
-                    <th class="p-2 whitespace-nowrap min-w-[150px]">BUKU</th>
-                    <th class="p-2 text-center whitespace-nowrap min-w-[50px]">QTY</th>
-                    <th class="p-2 text-right whitespace-nowrap min-w-[100px]">HARGA</th>
-                    <th class="p-2 text-right whitespace-nowrap min-w-[110px]">SUBTOTAL</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="item in adminOrderDetail.items || []"
-                    :key="item.book_id"
-                    class="border-b border-black/10"
+            <!-- Top Status Bar -->
+            <div class="bg-neutral-50 border-2 border-black p-3.5 rounded-[2px] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="font-outfit font-black text-base sm:text-lg text-black select-all">
+                    #{{ adminOrderDetail.invoice_number }}
+                  </span>
+                  <button
+                    type="button"
+                    class="p-1 hover:bg-neutral-200 rounded transition-colors cursor-pointer inline-flex items-center justify-center"
+                    :title="copiedKey === 'invoice' ? 'Nomor Invoice Disalin' : 'Salin Nomor Invoice'"
+                    @click="copyValue(adminOrderDetail.invoice_number, 'invoice')"
                   >
-                    <td class="p-2 font-bold min-w-[150px]">
-                      <div class="flex items-center gap-2">
-                        <div class="w-8 h-11 shrink-0 border border-black bg-neutral-100 overflow-hidden flex items-center justify-center shadow-neo-xs relative">
-                          <img
-                            v-if="adminOrderItemCover(item)"
-                            :src="adminOrderItemCover(item)"
-                            :alt="item.title"
-                            class="w-full h-full object-cover"
-                            @error="(e) => (e.target.style.display = 'none')"
-                          />
-                          <span v-else class="text-[8px] font-bold text-neutral-400">📖</span>
-                        </div>
-                        <span class="line-clamp-2">{{ item.title }}</span>
-                      </div>
-                    </td>
-                    <td class="p-2 text-center whitespace-nowrap">{{ item.quantity }}</td>
-                    <td class="p-2 text-right whitespace-nowrap">{{ formatRupiah(item.price) }}</td>
-                    <td class="p-2 text-right font-bold whitespace-nowrap">
-                      {{ formatRupiah(item.price * item.quantity) }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    <svg v-if="copiedKey === 'invoice'" class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <svg v-else class="w-4 h-4 text-neutral-600 hover:text-black" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <rect width="13" height="13" x="9" y="9" rx="2" ry="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                  </button>
+                </div>
+                <p class="font-sans text-[11px] text-muted-foreground mt-0.5">
+                  Waktu Transaksi: <span class="font-semibold text-black">{{ formatDateTime(adminOrderDetail.created_at) }}</span>
+                </p>
+              </div>
+              <div class="flex items-center gap-2 self-start sm:self-auto">
+                <StatusBadge :status="adminOrderDetail.status" size="sm" />
+              </div>
             </div>
 
-            <div class="border-t-2 border-black pt-3 font-sans text-xs space-y-1">
+            <!-- Two-Column Information Cards -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <!-- Customer & Address Card -->
+              <div class="border-2 border-black p-3.5 rounded-[2px] bg-white flex flex-col justify-between space-y-3">
+                <div>
+                  <div class="border-b-2 border-black/10 pb-1.5 mb-2">
+                    <span class="font-outfit font-black text-xs text-black uppercase tracking-wider">
+                      Pelanggan & Tujuan
+                    </span>
+                  </div>
+                  <div class="space-y-2 text-xs">
+                    <div>
+                      <span class="text-[10px] font-outfit font-bold uppercase text-neutral-400 block">Akun Pembeli</span>
+                      <span class="font-outfit font-bold text-black">{{ adminOrderDetail.customer?.name || '—' }}</span>
+                      <span class="font-sans text-neutral-500 text-[11px] block">{{ maskEmail(adminOrderDetail.customer?.email) }}</span>
+                    </div>
+                    <div class="pt-2 border-t border-dashed border-black/10">
+                      <span class="text-[10px] font-outfit font-bold uppercase text-neutral-400 block">Penerima & Alamat</span>
+                      <span class="font-outfit font-black text-black">{{ adminOrderDetail.recipient?.name || '—' }}</span>
+                      <span v-if="adminOrderDetail.recipient?.phone" class="font-mono text-[11px] text-neutral-600 block">
+                        {{ adminOrderDetail.recipient?.phone }}
+                      </span>
+                      <p class="font-sans text-neutral-700 leading-relaxed text-[11.5px] mt-1">
+                        {{ adminOrderDetail.recipient?.address }},
+                        {{ adminOrderDetail.recipient?.subdistrict ? `${adminOrderDetail.recipient.subdistrict}, ` : '' }}
+                        {{ adminOrderDetail.recipient?.district ? `${adminOrderDetail.recipient.district}, ` : '' }}
+                        {{ adminOrderDetail.recipient?.city }},
+                        {{ adminOrderDetail.recipient?.province }}
+                        <span class="font-mono font-bold">{{ adminOrderDetail.recipient?.postal_code }}</span>
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Shipping & Payment Card -->
+              <div class="border-2 border-black p-3.5 rounded-[2px] bg-white flex flex-col justify-between space-y-3">
+                <div>
+                  <div class="flex items-center justify-between border-b-2 border-black/10 pb-1.5 mb-2">
+                    <span class="font-outfit font-black text-xs text-black uppercase tracking-wider">
+                      Pengiriman & Pembayaran
+                    </span>
+                  </div>
+                  <div class="space-y-2.5 text-xs">
+                    <!-- Shipping -->
+                    <div class="space-y-1">
+                      <div class="flex justify-between items-center">
+                        <span class="text-neutral-500 text-[11px]">Kurir:</span>
+                        <span class="font-outfit font-black text-black uppercase text-xs">
+                          {{ shippingLabel(adminOrderDetail.shipping?.courier, adminOrderDetail.shipping?.courier_service) || '-' }}
+                        </span>
+                      </div>
+                      <div class="flex justify-between items-center">
+                        <span class="text-neutral-500 text-[11px]">Nomor Resi:</span>
+                        <div class="flex items-center gap-1.5">
+                          <span class="font-mono font-bold text-xs" :class="adminOrderDetail.shipping?.tracking_number ? 'text-neo-violet' : 'text-neutral-400'">
+                            {{ adminOrderDetail.shipping?.tracking_number || 'Belum diterbitkan' }}
+                          </span>
+                          <button
+                            v-if="adminOrderDetail.shipping?.tracking_number"
+                            type="button"
+                            class="p-0.5 hover:bg-neutral-100 rounded transition-colors cursor-pointer inline-flex items-center justify-center"
+                            :title="copiedKey === 'resi' ? 'Resi Disalin' : 'Salin Resi'"
+                            @click="copyValue(adminOrderDetail.shipping?.tracking_number, 'resi')"
+                          >
+                            <svg v-if="copiedKey === 'resi'" class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                            </svg>
+                            <svg v-else class="w-3.5 h-3.5 text-neutral-600 hover:text-black" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                              <rect width="13" height="13" x="9" y="9" rx="2" ry="2" />
+                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                      <div v-if="adminOrderDetail.shipping?.status" class="flex justify-between items-center">
+                        <span class="text-neutral-500 text-[11px]">Status Kurir:</span>
+                        <span class="font-outfit font-bold text-black uppercase text-[11px]">
+                          {{ adminOrderDetail.shipping.status }}
+                        </span>
+                      </div>
+                      <div v-if="adminOrderDetail.shipping?.order_note" class="bg-amber-50 border border-black/30 p-2 rounded-[2px] mt-1.5 text-[11px]">
+                        <span class="font-outfit font-bold text-amber-900 block text-[10px] uppercase">Catatan Resi:</span>
+                        <span class="font-sans text-neutral-800">{{ adminOrderDetail.shipping.order_note }}</span>
+                      </div>
+                    </div>
+
+                    <!-- Payment -->
+                    <div class="pt-2 border-t border-dashed border-black/10 space-y-1">
+                      <div class="flex justify-between items-center">
+                        <span class="text-neutral-500 text-[11px]">Metode:</span>
+                        <span class="font-outfit font-bold text-black">
+                          {{ adminOrderDetail.payment?.payment_method_name || adminOrderDetail.payment?.payment_method || '—' }}
+                        </span>
+                      </div>
+                      <div class="flex justify-between items-center">
+                        <span class="text-neutral-500 text-[11px]">Status Bayar:</span>
+                        <span
+                          class="font-outfit font-bold uppercase text-[10px] px-1.5 py-0.5 rounded-[2px]"
+                          :class="adminOrderDetail.paid_at || adminOrderDetail.payment?.status === 'settlement' || adminOrderDetail.payment?.status === 'capture' ? 'bg-emerald-100 text-emerald-800 border border-emerald-500' : 'bg-neutral-100 text-neutral-700 border border-neutral-300'"
+                        >
+                          {{ adminOrderDetail.paid_at ? 'Lunas' : (adminOrderDetail.payment?.status || 'Pending') }}
+                        </span>
+                      </div>
+                      <div v-if="adminOrderDetail.paid_at" class="flex justify-between items-center text-[11px]">
+                        <span class="text-neutral-500">Waktu Bayar:</span>
+                        <span class="font-sans font-medium text-black">{{ formatDateTime(adminOrderDetail.paid_at) }}</span>
+                      </div>
+                      <div v-else-if="adminOrderDetail.payment_deadline" class="flex justify-between items-center text-[11px]">
+                        <span class="text-neutral-500">Batas Bayar:</span>
+                        <span class="font-sans font-medium text-amber-800">{{ formatDateTime(adminOrderDetail.payment_deadline) }}</span>
+                      </div>
+
+                      <!-- Payment codes if present -->
+                      <div v-if="adminOrderDetail.payment?.va_number || adminOrderDetail.payment?.vaNumber" class="flex justify-between items-center text-[11px] pt-0.5">
+                        <span class="text-neutral-500">No. Virtual Account:</span>
+                        <div class="flex items-center gap-1 font-mono font-bold text-black">
+                          <span>{{ adminOrderDetail.payment.va_number || adminOrderDetail.payment.vaNumber }}</span>
+                          <button type="button" @click="copyValue(adminOrderDetail.payment.va_number || adminOrderDetail.payment.vaNumber, 'va')" class="p-0.5 hover:bg-neutral-100 rounded cursor-pointer">
+                            <svg v-if="copiedKey === 'va'" class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
+                            <svg v-else class="w-3.5 h-3.5 text-neutral-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect width="13" height="13" x="9" y="9" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div v-if="adminOrderDetail.payment?.payment_code || adminOrderDetail.payment?.paymentCode" class="flex justify-between items-center text-[11px] pt-0.5">
+                        <span class="text-neutral-500">Kode Pembayaran:</span>
+                        <div class="flex items-center gap-1 font-mono font-bold text-black">
+                          <span>{{ adminOrderDetail.payment.payment_code || adminOrderDetail.payment.paymentCode }}</span>
+                          <button type="button" @click="copyValue(adminOrderDetail.payment.payment_code || adminOrderDetail.payment.paymentCode, 'paymentCode')" class="p-0.5 hover:bg-neutral-100 rounded cursor-pointer">
+                            <svg v-if="copiedKey === 'paymentCode'" class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
+                            <svg v-else class="w-3.5 h-3.5 text-neutral-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect width="13" height="13" x="9" y="9" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div v-if="adminOrderDetail.payment?.biller_code || adminOrderDetail.payment?.billerCode" class="flex justify-between items-center text-[11px] pt-0.5">
+                        <span class="text-neutral-500">Biller Code:</span>
+                        <div class="flex items-center gap-1 font-mono font-bold text-black">
+                          <span>{{ adminOrderDetail.payment.biller_code || adminOrderDetail.payment.billerCode }}</span>
+                          <button type="button" @click="copyValue(adminOrderDetail.payment.biller_code || adminOrderDetail.payment.billerCode, 'billerCode')" class="p-0.5 hover:bg-neutral-100 rounded cursor-pointer">
+                            <svg v-if="copiedKey === 'billerCode'" class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
+                            <svg v-else class="w-3.5 h-3.5 text-neutral-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect width="13" height="13" x="9" y="9" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Items Table -->
+            <div class="border-2 border-black rounded-[2px] overflow-hidden">
+              <div class="bg-neutral-100 border-b-2 border-black px-3.5 py-2 flex items-center justify-between">
+                <span class="font-outfit font-black text-xs text-black uppercase tracking-wider">
+                  Item Pesanan ({{ adminOrderDetail.items?.length || 0 }})
+                </span>
+                <span class="font-sans text-[11px] text-muted-foreground font-semibold">
+                  Total {{ (adminOrderDetail.items || []).reduce((s, it) => s + (Number(it.quantity) || 1), 0) }} Eksemplar
+                </span>
+              </div>
+              <div class="overflow-x-auto table-scrollbar bg-white">
+                <table class="w-full min-w-[460px] text-xs font-sans border-collapse">
+                  <thead>
+                    <tr class="bg-neutral-900 text-white font-outfit font-black text-left text-[11px] uppercase tracking-wider">
+                      <th class="p-2.5 whitespace-nowrap min-w-[180px]">Buku</th>
+                      <th class="p-2.5 text-center whitespace-nowrap min-w-[60px]">Qty</th>
+                      <th class="p-2.5 text-right whitespace-nowrap min-w-[110px]">Harga Satuan</th>
+                      <th class="p-2.5 text-right whitespace-nowrap min-w-[120px]">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="item in adminOrderDetail.items || []"
+                      :key="item.book_id"
+                      class="border-b border-black/10 hover:bg-neutral-50 transition-colors"
+                    >
+                      <td class="p-2.5 min-w-[180px]">
+                        <div class="flex items-center gap-2.5">
+                          <div class="w-9 h-12 shrink-0 border border-black bg-neutral-100 overflow-hidden flex items-center justify-center shadow-neo-xs rounded-[1px] relative">
+                            <img
+                              v-if="adminOrderItemCover(item)"
+                              :src="adminOrderItemCover(item)"
+                              :alt="item.title"
+                              class="w-full h-full object-cover"
+                              @error="(e) => (e.target.style.display = 'none')"
+                            />
+                            <span v-else class="text-[9px] font-bold text-neutral-400">Buku</span>
+                          </div>
+                          <div class="min-w-0">
+                            <span class="font-outfit font-bold text-xs text-black line-clamp-2 leading-snug">
+                              {{ item.title }}
+                            </span>
+                            <span v-if="item.weight_grams" class="font-mono text-[10px] text-muted-foreground">
+                              {{ item.weight_grams }}g / eks
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+                      <td class="p-2.5 text-center font-mono font-bold whitespace-nowrap">{{ item.quantity }}</td>
+                      <td class="p-2.5 text-right font-mono whitespace-nowrap">{{ formatRupiah(item.price) }}</td>
+                      <td class="p-2.5 text-right font-outfit font-black text-black whitespace-nowrap">
+                        {{ formatRupiah(item.subtotal || (item.price * item.quantity)) }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Pricing Summary -->
+            <div class="bg-neutral-50 border-2 border-black p-3.5 rounded-[2px] font-sans text-xs space-y-1.5">
               <div class="flex justify-between">
-                <span class="text-muted-foreground">Subtotal buku</span>
-                <span class="font-bold">
+                <span class="text-neutral-600">Subtotal Buku</span>
+                <span class="font-mono font-bold text-black">
                   {{ formatRupiah(adminOrderDetail.pricing?.items_subtotal) }}
                 </span>
               </div>
-              <div class="flex justify-between">
-                <span class="text-muted-foreground">Diskon</span>
-                <span class="font-bold">
+              <div v-if="Number(adminOrderDetail.pricing?.discount_amount) > 0" class="flex justify-between text-emerald-700">
+                <span class="font-medium">Potongan Diskon</span>
+                <span class="font-mono font-bold">
                   -{{ formatRupiah(adminOrderDetail.pricing?.discount_amount) }}
                 </span>
               </div>
               <div class="flex justify-between">
-                <span class="text-muted-foreground">Ongkir</span>
-                <span class="font-bold">{{
-                  formatRupiah(adminOrderDetail.pricing?.shipping_cost)
-                }}</span>
+                <span class="text-neutral-600">Biaya Pengiriman (Ongkir)</span>
+                <span class="font-mono font-bold text-black">
+                  {{ formatRupiah(adminOrderDetail.pricing?.shipping_cost) }}
+                </span>
               </div>
-              <div class="flex justify-between">
-                <span class="text-muted-foreground">Biaya admin</span>
-                <span class="font-bold">{{
-                  formatRupiah(adminOrderDetail.pricing?.admin_fee)
-                }}</span>
+              <div v-if="Number(adminOrderDetail.pricing?.admin_fee) > 0" class="flex justify-between">
+                <span class="text-neutral-600">Biaya Admin</span>
+                <span class="font-mono font-bold text-black">
+                  {{ formatRupiah(adminOrderDetail.pricing?.admin_fee) }}
+                </span>
               </div>
-              <div
-                class="flex justify-between text-sm font-outfit font-black pt-1 border-t border-black/20"
-              >
-                <span>Total</span>
-                <span class="text-neo-violet">
+              <div class="flex justify-between items-baseline text-sm font-outfit font-black pt-2 border-t-2 border-black text-black">
+                <span class="uppercase tracking-wider">Total Pembayaran</span>
+                <span class="font-mono text-base text-neo-violet">
                   {{ formatRupiah(adminOrderDetail.pricing?.total_amount) }}
                 </span>
               </div>

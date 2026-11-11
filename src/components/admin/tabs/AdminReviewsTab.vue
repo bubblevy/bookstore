@@ -530,7 +530,7 @@ onMounted(() => {
       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
       @click.self="showReplyModal = false"
     >
-      <div class="bg-white border-2 sm:border-3 border-black rounded-[2px] shadow-neo-lg w-full max-w-lg overflow-hidden animate-scale-up">
+      <div class="bg-white border-2 sm:border-3 border-black max-w-lg w-full rounded-[2px] shadow-neo-sm overflow-hidden animate-hero-entrance flex flex-col">
         <div class="bg-neo-yellow border-b-2 sm:border-b-3 border-black p-3.5 sm:p-4 flex items-center justify-between gap-3 shrink-0">
           <div>
             <h3 class="font-outfit font-black text-sm sm:text-base text-black uppercase tracking-wide">
@@ -570,7 +570,7 @@ onMounted(() => {
               rows="4"
               maxlength="1000"
               placeholder="Tuliskan ucapan terima kasih atau solusi untuk pelanggan..."
-              class="w-full p-2.5 bg-neutral-50 border-2 border-black rounded-[2px] font-sans text-xs focus:bg-white focus:outline-none"
+              class="w-full bg-background border-2 border-black p-2.5 font-sans text-xs outline-none focus:border-black shadow-neo-sm rounded-[2px]"
             ></textarea>
             <div class="text-right text-[10px] text-neutral-400 mt-0.5">
               {{ replyText.length }}/1000 karakter
@@ -581,7 +581,7 @@ onMounted(() => {
         <div class="bg-neutral-50 border-t-2 sm:border-t-3 border-black p-3.5 sm:p-4 flex items-center justify-end gap-2.5">
           <button
             type="button"
-            class="neubrutal-btn bg-white border-2 border-black px-4 py-2 font-outfit font-bold text-xs shadow-neo-sm hover:bg-neutral-100 cursor-pointer"
+            class="neubrutal-btn bg-white border-2 border-black px-4 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-neutral-100 cursor-pointer"
             @click="showReplyModal = false"
           >
             Batal
@@ -604,7 +604,7 @@ onMounted(() => {
       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
       @click.self="showModerateModal = false"
     >
-      <div class="bg-white border-2 sm:border-3 border-black rounded-[2px] shadow-neo-lg w-full max-w-md overflow-hidden animate-scale-up">
+      <div class="bg-white border-2 sm:border-3 border-black max-w-md w-full rounded-[2px] shadow-neo-sm overflow-hidden animate-hero-entrance flex flex-col">
         <div
           class="border-b-2 sm:border-b-3 border-black p-3.5 sm:p-4 flex items-center justify-between gap-3 shrink-0"
           :class="isHiding ? 'bg-amber-300' : 'bg-emerald-300'"
@@ -645,7 +645,7 @@ onMounted(() => {
               v-model="moderationReason"
               rows="3"
               placeholder="Contoh: Mengandung kata-kata kasar / spam"
-              class="w-full p-2.5 bg-neutral-50 border-2 border-black rounded-[2px] font-sans text-xs focus:bg-white focus:outline-none"
+              class="w-full bg-background border-2 border-black p-2.5 font-sans text-xs outline-none focus:border-black shadow-neo-sm rounded-[2px]"
             ></textarea>
           </div>
         </div>
@@ -653,7 +653,7 @@ onMounted(() => {
         <div class="bg-neutral-50 border-t-2 sm:border-t-3 border-black p-3.5 sm:p-4 flex items-center justify-end gap-2.5">
           <button
             type="button"
-            class="neubrutal-btn bg-white border-2 border-black px-4 py-2 font-outfit font-bold text-xs shadow-neo-sm hover:bg-neutral-100 cursor-pointer"
+            class="neubrutal-btn bg-white border-2 border-black px-4 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-neutral-100 cursor-pointer"
             @click="showModerateModal = false"
           >
             Batal

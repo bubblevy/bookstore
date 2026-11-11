@@ -30,6 +30,27 @@ const RATING_LABELS = {
   5: 'Sangat Bagus',
 }
 
+function formatDeadline(dateStr) {
+  if (!dateStr) return ''
+  try {
+    const dt = new Date(dateStr)
+    if (Number.isNaN(dt.getTime())) return String(dateStr)
+    const dateFormatted = new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(dt)
+    const timeFormatted = new Intl.DateTimeFormat('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(dt).replace('.', ':')
+    return `${dateFormatted}, pukul ${timeFormatted} WIB`
+  } catch {
+    return String(dateStr)
+  }
+}
+
 async function loadEligibility() {
   if (!props.invoiceNumber) return
   loading.value = true
@@ -158,26 +179,26 @@ async function handleSubmit() {
 <template>
   <div
     v-if="modelValue"
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto"
+    class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs"
     @click.self="closeModal"
   >
     <div
-      class="bg-white border-2 sm:border-3 border-black rounded-[2px] shadow-neo-lg w-full max-w-xl my-8 overflow-hidden animate-scale-up"
+      class="bg-white border-2 sm:border-3 border-black max-w-xl w-full rounded-[2px] shadow-neo-sm overflow-hidden animate-hero-entrance flex flex-col max-h-[90vh]"
     >
       <!-- Header -->
       <div class="bg-neo-yellow border-b-2 sm:border-b-3 border-black p-3.5 sm:p-4 flex items-center justify-between gap-3 shrink-0">
-        <div>
-          <h3 class="font-outfit font-black text-sm sm:text-base text-black uppercase tracking-tight">
+        <div class="min-w-0 flex-1">
+          <h3 class="font-outfit font-black text-sm sm:text-base text-black uppercase tracking-wide">
             Beri Ulasan Produk
           </h3>
-          <p class="font-mono text-[11px] font-bold text-black/75 mt-0.5">
+          <p class="font-sans text-[11px] text-black/70 mt-0.5">
             Invoice: #{{ invoiceNumber }}
           </p>
         </div>
         <button
           type="button"
           class="w-8 h-8 shrink-0 aspect-square rounded-[2px] bg-white border-2 border-black flex items-center justify-center font-outfit font-black text-sm hover:bg-black hover:text-white transition-colors cursor-pointer"
-          aria-label="Tutup modal"
+          aria-label="Tutup modal ulasan"
           @click="closeModal"
         >
           ✕
@@ -185,7 +206,7 @@ async function handleSubmit() {
       </div>
 
       <!-- Body -->
-      <div class="p-4 sm:p-6 max-h-[70vh] overflow-y-auto space-y-5">
+      <div class="p-4 sm:p-6 overflow-y-auto space-y-5">
         <!-- Loading -->
         <div v-if="loading" class="py-12 text-center space-y-3">
           <div class="inline-block w-8 h-8 border-3 border-black border-t-neo-yellow rounded-full animate-spin"></div>
@@ -201,17 +222,49 @@ async function handleSubmit() {
             <span>Ulasan Tidak Tersedia</span>
           </div>
           <p class="font-sans text-xs text-neutral-700 leading-relaxed">
-            {{ error || (eligibility?.is_expired ? 'Batas waktu ulasan telah berakhir (maksimal 7 hari setelah pesanan diterima).' : 'Pesanan belum selesai atau belum dapat diulas.') }}
+            <template v-if="error">
+              {{ error }}
+            </template>
+            <template v-else-if="eligibility?.is_expired">
+              Batas waktu ulasan telah berakhir
+              <span v-if="eligibility?.review_deadline" class="font-bold">
+                pada tanggal {{ formatDeadline(eligibility.review_deadline) }}
+              </span>
+              (maksimal 7 hari setelah pesanan diterima).
+            </template>
+            <template v-else>
+              Pesanan belum selesai atau belum dapat diulas.
+            </template>
           </p>
         </div>
 
         <!-- Eligible Review Form -->
         <div v-else-if="eligibility" class="space-y-6">
           <!-- Deadline notice -->
-          <div v-if="eligibility.remaining_days !== undefined" class="p-3 bg-neutral-100 border border-black rounded-[2px] flex items-center justify-between text-xs">
-            <span class="font-sans font-medium text-neutral-700">Batas waktu penilaian ulasan:</span>
-            <span class="font-outfit font-black text-black">
-              Tersisa {{ eligibility.remaining_days }} hari lagi
+          <div
+            v-if="eligibility.review_deadline || eligibility.remaining_days !== undefined"
+            class="p-3 bg-amber-50 border-2 border-black rounded-[2px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs shadow-neo-xs"
+          >
+            <div class="flex items-center gap-2 text-neutral-800">
+              <svg class="w-4 h-4 text-black shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2" />
+              </svg>
+              <span class="font-sans font-medium text-neutral-700">
+                Batas waktu penilaian ulasan sampai tanggal
+                <strong v-if="eligibility.review_deadline" class="font-outfit font-black text-black ml-1">
+                  {{ formatDeadline(eligibility.review_deadline) }}
+                </strong>
+                <span v-else class="font-outfit font-black text-black ml-1">
+                  {{ eligibility.remaining_days }} hari lagi
+                </span>
+              </span>
+            </div>
+            <span
+              v-if="eligibility.remaining_days !== undefined && eligibility.review_deadline"
+              class="self-start sm:self-auto px-2 py-0.5 bg-neo-yellow border border-black rounded-[2px] font-outfit font-black text-[11px] text-black shrink-0"
+            >
+              {{ eligibility.remaining_days > 0 ? `Tersisa ${eligibility.remaining_days} hari lagi` : 'Hari terakhir' }}
             </span>
           </div>
 
@@ -297,7 +350,7 @@ async function handleSubmit() {
                   rows="3"
                   maxlength="1000"
                   placeholder="Bagikan pendapat Anda mengenai kualitas cetak, isi buku, dan pengemasan..."
-                  class="w-full p-2.5 bg-neutral-50 border-2 border-black rounded-[2px] font-sans text-xs focus:bg-white focus:outline-none transition-colors"
+                  class="w-full bg-background border-2 border-black p-2.5 font-sans text-xs outline-none focus:border-black shadow-neo-sm rounded-[2px]"
                 ></textarea>
                 <div class="text-right text-[10px] text-neutral-400 mt-0.5">
                   {{ (formItems[item.book_id]?.comment || '').length }}/1000 karakter
@@ -309,16 +362,18 @@ async function handleSubmit() {
       </div>
 
       <!-- Footer Buttons -->
-      <div class="bg-neutral-50 border-t-2 sm:border-t-3 border-black p-4 flex items-center justify-end gap-2.5">
+      <div
+        v-if="eligibility && eligibility.is_eligible"
+        class="bg-neutral-50 border-t-2 sm:border-t-3 border-black p-3.5 sm:p-4 flex items-center justify-end gap-2.5 shrink-0"
+      >
         <button
           type="button"
-          class="neubrutal-btn bg-white border-2 border-black px-4 py-2 font-outfit font-bold text-xs shadow-neo-sm hover:bg-neutral-100 cursor-pointer"
+          class="neubrutal-btn bg-white border-2 border-black px-4 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-neutral-100 cursor-pointer"
           @click="closeModal"
         >
           Batal
         </button>
         <button
-          v-if="eligibility && eligibility.is_eligible"
           type="button"
           :disabled="submitting || loading"
           class="neubrutal-btn bg-neo-yellow text-black border-2 border-black px-5 py-2 font-outfit font-black text-xs shadow-neo-sm hover:bg-yellow-300 disabled:opacity-60 cursor-pointer flex items-center gap-1.5"
